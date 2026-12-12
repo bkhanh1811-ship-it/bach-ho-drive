@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -69,6 +70,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
     private lateinit var weatherText: TextView
     private lateinit var bubble: TextView
     private lateinit var mapWebView: WebView
+    private lateinit var mapStatusText: TextView
     private lateinit var entertainmentWebView: WebView
     private lateinit var entertainmentStatus: TextView
     private lateinit var entertainmentBackButton: Button
@@ -103,7 +105,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
     private val handler = Handler(Looper.getMainLooper())
     private val clockRunnable = object : Runnable {
         override fun run() {
-            val fmt = SimpleDateFormat("HH:mm:ss  •  dd/MM/yyyy", Locale("vi", "VN"))
+            val fmt = SimpleDateFormat("HH:mm  •  dd/MM/yyyy", Locale("vi", "VN"))
             clockText.text = fmt.format(Date())
             handler.postDelayed(this, 1000)
         }
@@ -171,89 +173,167 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         leftPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(COLOR_BG)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            setPadding(dp(10), dp(6), dp(10), dp(6))
         }
 
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        header.addView(label("BẠCH HỔ DRIVE • LÁI XE", 20f, Color.WHITE, true),
-            LinearLayout.LayoutParams(0, -2, 1f))
-        clockText = label("", 15f, COLOR_MUTED)
-        header.addView(clockText)
-        leftPanel.addView(header)
+        // Header gọn đúng 1 dòng để nhường chiều cao cho bản đồ.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(label("BẠCH HỔ DRIVE • LÁI XE", 16f, Color.WHITE, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, dp(24), 1f))
+        clockText = label("", 13f, COLOR_MUTED).apply { maxLines = 1 }
+        header.addView(clockText, LinearLayout.LayoutParams(-2, dp(24)))
+        leftPanel.addView(header, LinearLayout.LayoutParams(-1, dp(24)))
 
-        weatherText = label("Thời tiết: đang chờ vị trí…", 14f, COLOR_MUTED)
-        leftPanel.addView(weatherText)
+        weatherText = label("Thời tiết: đang chờ vị trí…", 12f, COLOR_MUTED).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        leftPanel.addView(weatherText, LinearLayout.LayoutParams(-1, dp(18)))
 
         val speedRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        speedText = label("0", 76f, Color.WHITE, true)
-        speedRow.addView(speedText)
+        speedText = label("0", 52f, Color.WHITE, true).apply {
+            maxLines = 1
+            includeFontPadding = false
+        }
+        speedRow.addView(speedText, LinearLayout.LayoutParams(-2, dp(60)))
         val unitCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        unitCol.addView(label("km/h", 20f, COLOR_MUTED, true))
-        limitText = label("Chưa có dữ liệu biển báo đoạn này", 15f, COLOR_AMBER, true)
-        unitCol.addView(limitText)
-        speedRow.addView(unitCol)
-        leftPanel.addView(speedRow)
+        unitCol.addView(label("km/h", 16f, COLOR_MUTED, true).apply { maxLines = 1 },
+            LinearLayout.LayoutParams(-1, dp(20)))
+        limitText = label("Chưa có dữ liệu biển báo đoạn này", 13f, COLOR_AMBER, true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        unitCol.addView(limitText, LinearLayout.LayoutParams(-1, dp(36)))
+        speedRow.addView(unitCol, LinearLayout.LayoutParams(0, dp(60), 1f))
+        leftPanel.addView(speedRow, LinearLayout.LayoutParams(-1, dp(60)))
 
-        // Bản đồ + bong bóng tốc độ kéo thả
-        val mapFrame = FrameLayout(this)
+        // Bản đồ + bong bóng tốc độ kéo thả. Chiều cao tối thiểu 130dp và
+        // nhận toàn bộ phần còn lại, không bị các hàng cố định ép mất.
+        val mapFrame = FrameLayout(this).apply {
+            minimumHeight = dp(130)
+            setBackgroundColor(Color.parseColor("#1B1B1F"))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1B1B1F"))
+                setStroke(dp(1), Color.parseColor("#3A3A42"))
+                cornerRadius = dp(8).toFloat()
+            }
+            clipToOutline = true
+        }
+        mapStatusText = label("Đang tải bản đồ OpenStreetMap…", 13f, COLOR_MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
         mapWebView = WebView(this).apply {
+            setBackgroundColor(Color.parseColor("#1B1B1F"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            webViewClient = WebViewClient()
+            settings.cacheMode = WebSettings.LOAD_DEFAULT
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    mapStatusText.visibility = View.GONE
+                    view.evaluateJavascript(
+                        "if(window.mapReady) mapReady();", null
+                    )
+                    lastLocation?.let { loc ->
+                        view.evaluateJavascript(
+                            "if(window.setPos) setPos(${loc.latitude}, ${loc.longitude});", null
+                        )
+                    }
+                }
+
+                override fun onReceivedError(
+                    view: WebView, request: WebResourceRequest, error: WebResourceError
+                ) {
+                    if (request.isForMainFrame) {
+                        mapStatusText.text =
+                            "Chưa tải được bản đồ. Kiểm tra mạng rồi mở lại app."
+                        mapStatusText.visibility = View.VISIBLE
+                    }
+                }
+            }
             loadDataWithBaseURL("https://www.openstreetmap.org/", MAP_HTML, "text/html", "UTF-8", null)
         }
         mapFrame.addView(mapWebView, FrameLayout.LayoutParams(-1, -1))
+        mapFrame.addView(mapStatusText, FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.BOTTOM
+        })
 
-        bubble = label("0", 30f, COLOR_TEXT, true).apply {
+        bubble = label("0", 26f, COLOR_TEXT, true).apply {
             gravity = Gravity.CENTER
             background = circleDrawable(Color.WHITE)
             visibility = if (prefs.getBoolean(KEY_BUBBLE, true)) View.VISIBLE else View.GONE
         }
-        val bubbleSize = dp(92)
+        val bubbleSize = dp(76)
         val bubbleParams = FrameLayout.LayoutParams(bubbleSize, bubbleSize).apply {
             gravity = Gravity.TOP or Gravity.START
-            leftMargin = prefs.getInt(KEY_BUBBLE_X, dp(16))
-            topMargin = prefs.getInt(KEY_BUBBLE_Y, dp(16))
+            leftMargin = prefs.getInt(KEY_BUBBLE_X, dp(12))
+                .coerceAtLeast(0)
+            topMargin = prefs.getInt(KEY_BUBBLE_Y, dp(12))
+                .coerceAtLeast(0)
         }
         mapFrame.addView(bubble, bubbleParams)
         makeDraggable(bubble, mapFrame)
-        leftPanel.addView(mapFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+        leftPanel.addView(mapFrame, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(4)
+        })
 
-        statusText = label("Đang chờ tín hiệu GPS…", 15f, COLOR_MUTED)
-        leftPanel.addView(statusText)
+        statusText = label("Đang chờ tín hiệu GPS…", 13f, COLOR_MUTED).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        leftPanel.addView(statusText, LinearLayout.LayoutParams(-1, dp(20)))
 
-        // Ngưỡng cảnh báo dự phòng khi chưa có dữ liệu biển báo của đoạn đường.
-        val thresholdRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        thresholdRow.addView(label("Ngưỡng dự phòng: ", 14f, COLOR_MUTED))
+        // Ngưỡng cảnh báo dự phòng gọn 1 hàng thấp.
+        val thresholdRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        thresholdRow.addView(label("Dự phòng: ", 12f, COLOR_MUTED).apply { maxLines = 1 },
+            LinearLayout.LayoutParams(-2, dp(34)))
         for (value in intArrayOf(40, 50, 60, 80, 90)) {
             val btn = Button(this).apply {
                 text = value.toString()
-                textSize = 15f
+                textSize = 13f
+                minWidth = 0
+                minimumWidth = 0
+                minHeight = 0
+                minimumHeight = 0
+                setPadding(dp(2), 0, dp(2), 0)
                 setOnClickListener {
                     prefs.edit().putInt(KEY_THRESHOLD, value).apply()
                     refreshLimitLabel()
                     toast("Ngưỡng cảnh báo dự phòng: $value km/h")
                 }
             }
-            thresholdRow.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
+            thresholdRow.addView(btn, LinearLayout.LayoutParams(0, dp(34), 1f))
         }
-        leftPanel.addView(thresholdRow)
+        leftPanel.addView(thresholdRow, LinearLayout.LayoutParams(-1, dp(34)))
 
-        // Công tắc tính năng
-        val switchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        switchRow.addView(makeSwitch("Bong bóng", KEY_BUBBLE, true) {
+        // Công tắc tính năng gọn 1 hàng thấp.
+        val switchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        switchRow.addView(makeSwitch("Bong", KEY_BUBBLE, true) {
             bubble.visibility = if (it) View.VISIBLE else View.GONE
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        switchRow.addView(makeSwitch("Tiếng bíp", KEY_BEEP, true) { },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        switchRow.addView(makeSwitch("Giọng nói", KEY_VOICE, false) { },
-            LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(0, dp(36), 1f))
+        switchRow.addView(makeSwitch("Bíp", KEY_BEEP, true) { },
+            LinearLayout.LayoutParams(0, dp(36), 1f))
+        switchRow.addView(makeSwitch("Giọng", KEY_VOICE, false) { },
+            LinearLayout.LayoutParams(0, dp(36), 1f))
         switchRow.addView(makeSwitch("Camera", KEY_CAMERA, true) { },
-            LinearLayout.LayoutParams(0, -2, 1f))
-        leftPanel.addView(switchRow)
+            LinearLayout.LayoutParams(0, dp(36), 1f))
+        leftPanel.addView(switchRow, LinearLayout.LayoutParams(-1, dp(36)))
 
         return leftPanel
     }
@@ -261,7 +341,11 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
     private fun makeSwitch(text: String, key: String, default: Boolean, onChange: (Boolean) -> Unit): Switch =
         Switch(this).apply {
             this.text = text
-            textSize = 14f
+            textSize = 12f
+            maxLines = 1
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(0, 0, 0, 0)
             setTextColor(Color.WHITE)
             isChecked = prefs.getBoolean(key, default)
             setOnCheckedChangeListener { _, checked ->
@@ -1084,23 +1168,52 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<style>html,body,#map{height:100%;margin:0;background:#111}</style>
-</head><body><div id="map"></div>
+<style>
+html,body,#map{height:100%;width:100%;margin:0;background:#1b1b1f}
+#msg{position:absolute;left:8px;right:8px;bottom:8px;z-index:1000;
+ color:#ddd;background:rgba(0,0,0,.65);padding:6px 8px;border-radius:6px;
+ font:13px sans-serif;text-align:center}
+.leaflet-container{background:#1b1b1f}
+</style>
+</head><body><div id="map"></div><div id="msg">Đang tải bản đồ OpenStreetMap…</div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-var map = L.map('map', {zoomControl:false, attributionControl:true})
-  .setView([16.4637, 107.5909], 15);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '&copy; OpenStreetMap contributors'
-}).addTo(map);
-var marker = null;
+var map = null, marker = null, pendingPos = null, tileErrors = 0;
+function showMsg(t){ var m=document.getElementById('msg'); m.textContent=t; m.style.display='block'; }
+function hideMsg(){ document.getElementById('msg').style.display='none'; }
+function initMap(){
+  if (typeof L === 'undefined') {
+    showMsg('Chưa tải được thư viện bản đồ. Kiểm tra mạng rồi mở lại app.');
+    return;
+  }
+  map = L.map('map', {zoomControl:false, attributionControl:true})
+    .setView([16.4637, 107.5909], 15);
+  var tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '&copy; OpenStreetMap contributors'
+  });
+  tiles.on('tileerror', function(){
+    tileErrors++;
+    if (tileErrors >= 4) showMsg('Bản đồ tải chậm/lỗi mạng. Vị trí GPS vẫn được cập nhật.');
+  });
+  tiles.on('load', function(){ tileErrors = 0; hideMsg(); });
+  tiles.addTo(map);
+  setTimeout(function(){ if(map) map.invalidateSize(); }, 100);
+  setTimeout(function(){ if(map) map.invalidateSize(); }, 600);
+  if (pendingPos) setPos(pendingPos[0], pendingPos[1]);
+}
 function setPos(lat, lon) {
+  pendingPos = [lat, lon];
+  if (!map) return;
   if (!marker) { marker = L.marker([lat, lon]).addTo(map); }
   marker.setLatLng([lat, lon]);
-  map.panTo([lat, lon]);
+  map.panTo([lat, lon], {animate:false});
 }
+function mapReady(){ if(map) map.invalidateSize(); }
 window.setPos = setPos;
+window.mapReady = mapReady;
+window.addEventListener('resize', function(){ if(map) map.invalidateSize(); });
+initMap();
 </script></body></html>
 """
     }
