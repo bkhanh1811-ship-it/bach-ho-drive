@@ -5,17 +5,6 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-    <!-- Packages the entertainment buttons try to open directly. -->
-    <queries>
-        <package android:name="com.google.android.youtube" />
-        <package android:name="com.google.android.apps.youtube.kids" />
-        <package android:name="com.google.android.apps.youtube.music" />
-        <package android:name="com.spotify.music" />
-        <package android:name="com.netflix.mediaclient" />
-        <package android:name="com.zhiliaoapp.musically" />
-        <package android:name="com.ss.android.ugc.trill" />
-    </queries>
-
     <application
         android:allowBackup="true"
         android:icon="@drawable/ic_launcher"
