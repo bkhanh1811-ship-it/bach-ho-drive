@@ -2,6 +2,8 @@ package vn.bachho.drive
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -12,9 +14,11 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.MotionEvent
@@ -39,7 +43,15 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.Calendar
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Bạch Hổ Drive — màn hình chia đôi cho Samsung DeX.
@@ -71,9 +83,16 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
     private var tone: ToneGenerator? = null
 
     private var speedKmh = 0
+    private var smoothedSpeedKmh = 0.0
+    private var isStationary = true
+    private var gpsWeak = false
+    private var movingSamples = 0
     private var roadLimit: Int? = null
+    private var roadLimitSource: String? = null
     private var cameraDistanceM: Int? = null
     private var lastLocation: Location? = null
+    private var lastRoadFetchLocation: Location? = null
+    private var stationaryAnchor: Location? = null
     private var lastRoadFetchAt = 0L
     private var lastWeatherFetchAt = 0L
     private var lastBeepAt = 0L
@@ -173,7 +192,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         speedRow.addView(speedText)
         val unitCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         unitCol.addView(label("km/h", 20f, COLOR_MUTED, true))
-        limitText = label("Giới hạn: ${threshold()} (tự chọn)", 16f, COLOR_AMBER, true)
+        limitText = label("Chưa có dữ liệu biển báo đoạn này", 15f, COLOR_AMBER, true)
         unitCol.addView(limitText)
         speedRow.addView(unitCol)
         leftPanel.addView(speedRow)
@@ -206,9 +225,9 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         statusText = label("Đang chờ tín hiệu GPS…", 15f, COLOR_MUTED)
         leftPanel.addView(statusText)
 
-        // Ngưỡng cảnh báo thủ công
+        // Ngưỡng cảnh báo dự phòng khi chưa có dữ liệu biển báo của đoạn đường.
         val thresholdRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        thresholdRow.addView(label("Ngưỡng: ", 15f, COLOR_MUTED))
+        thresholdRow.addView(label("Ngưỡng dự phòng: ", 14f, COLOR_MUTED))
         for (value in intArrayOf(40, 50, 60, 80, 90)) {
             val btn = Button(this).apply {
                 text = value.toString()
@@ -216,7 +235,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
                 setOnClickListener {
                     prefs.edit().putInt(KEY_THRESHOLD, value).apply()
                     refreshLimitLabel()
-                    toast("Ngưỡng cảnh báo: $value km/h")
+                    toast("Ngưỡng cảnh báo dự phòng: $value km/h")
                 }
             }
             thresholdRow.addView(btn, LinearLayout.LayoutParams(0, -2, 1f))
@@ -296,7 +315,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         }
         panel.addView(label("YOUTUBE • GHẾ PHỤ CỦA JIN", 21f, Color.WHITE, true))
         panel.addView(
-            label("YouTube mở ngay trong khung này, không nhảy sang app ngoài. Tài xế không thao tác khi xe chạy.",
+            label("YouTube bản mobile xem ngay trong khung này, không cần đăng nhập. Tài xế không thao tác khi xe chạy.",
                 13f, COLOR_MUTED)
         )
 
@@ -313,6 +332,8 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         navRow.addView(navButton("Tải lại") {
             if (::entertainmentWebView.isInitialized) entertainmentWebView.reload()
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        navRow.addView(navButton("Mở YouTube app") { openYouTubeApp() },
+            LinearLayout.LayoutParams(0, dp(44), 1.25f))
         panel.addView(navRow)
 
         entertainmentStatus = label("Đang mở YouTube…", 13f, COLOR_MUTED)
@@ -344,6 +365,31 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             setStroke(dp(1), COLOR_RED)
         }
         setOnClickListener { onClick() }
+    }
+
+    /**
+     * Phương án dự phòng khi cần đăng nhập/tài khoản: thử mở YouTube app ở
+     * cửa sổ kề bên (multi-window) để Bạch Hổ Drive vẫn hiện; máy không hỗ trợ
+     * thì Android tự mở app như thường. Mặc định vẫn xem trong khung phải.
+     */
+    private fun openYouTubeApp() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")).apply {
+            setPackage("com.google.android.youtube")
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT
+            )
+        }
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com")))
+            } catch (e2: ActivityNotFoundException) {
+                toast("Máy chưa có YouTube app, vẫn xem trong khung này được.")
+            }
+        }
     }
 
     private fun openYouTubeHome() {
@@ -380,9 +426,9 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // UA máy tính giúp YouTube hiện bản web đầy đủ,
-            // đỡ bị đẩy sang app ngoài như bản di động.
-            userAgentString = DESKTOP_USER_AGENT
+            // Giữ UA di động mặc định của WebView và mở bản mobile:
+            // xem được ngay không cần đăng nhập, tránh bị đẩy sang
+            // trang đăng nhập Google như UA máy tính trước đây.
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -442,13 +488,25 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
      */
     private fun handleEntertainmentUrl(view: WebView, url: String): Boolean {
         val lower = url.lowercase(Locale.US)
+        if (lower.contains("accounts.google.com") ||
+            lower.contains("youtube.com/signin") ||
+            lower.contains("youtube.com/accounts")
+        ) {
+            // Không đưa vào trang đăng nhập trong WebView (Google chặn vì
+            // bảo mật). Xem không đăng nhập trong khung; cần tài khoản thì
+            // bấm nút "Mở YouTube app".
+            entertainmentStatus.text =
+                "Xem YouTube không cần đăng nhập. Cần tài khoản thì bấm Mở YouTube app."
+            if (!lower.contains("m.youtube.com")) view.loadUrl(YOUTUBE_URL)
+            return true
+        }
         return when {
             lower.startsWith("http://") || lower.startsWith("https://") -> {
                 view.loadUrl(url)
                 true
             }
             lower.startsWith("intent://") -> {
-                val fallback = Regex("""S\.browser_fallback_url=([^;]+)""")
+                val fallback = Regex("""S\\.browser_fallback_url=([^;]+)""")
                     .find(url)?.groupValues?.get(1)
                     ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
                 if (fallback != null &&
@@ -456,13 +514,13 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
                 ) {
                     view.loadUrl(fallback)
                 } else {
-                    toast("YouTube muốn mở app ngoài — Bạch Hổ Drive giữ xem trong khung này.")
+                    toast("Giữ xem YouTube trong khung này. Cần đăng nhập thì bấm Mở YouTube app.")
                 }
                 true
             }
             lower.startsWith("about:") || lower.startsWith("data:") -> false
             else -> {
-                toast("Đã chặn liên kết mở app ngoài, vẫn xem YouTube trong khung này.")
+                toast("Vẫn xem YouTube trong khung này. Cần đăng nhập thì bấm Mở YouTube app.")
                 true
             }
         }
@@ -493,12 +551,18 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
 
     private fun threshold(): Int = prefs.getInt(KEY_THRESHOLD, 60)
     private fun effectiveLimit(): Int = roadLimit ?: threshold()
-    private fun isOverspeed(): Boolean = speedKmh > effectiveLimit() + 2
+    private fun isOverspeed(): Boolean =
+        !isStationary && !gpsWeak && speedKmh > effectiveLimit() + 2
 
     private fun refreshLimitLabel() {
         val road = roadLimit
-        limitText.text = if (road != null) "Giới hạn đường: $road km/h (OSM)"
-        else "Giới hạn: ${threshold()} km/h (tự chọn, chưa có dữ liệu đoạn này)"
+        limitText.text = if (road != null) {
+            val source = roadLimitSource?.takeIf { it.isNotBlank() }
+            "Giới hạn biển báo đoạn này: $road km/h" +
+                if (source != null) " (OSM: $source)" else " (OSM)"
+        } else {
+            "Chưa có dữ liệu biển báo đoạn này\nNgưỡng dự phòng: ${threshold()} km/h"
+        }
     }
 
     private fun ensureLocationPermission() {
@@ -546,16 +610,75 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        // Bỏ mẫu cũ/mẫu lỗi thời gian.
+        val ageMs = (SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000
+        if (ageMs > 5_000) return
+
+        val accuracy = if (location.hasAccuracy()) location.accuracy else 999f
+        gpsWeak = accuracy > 35f
         val prev = lastLocation
-        speedKmh = when {
-            location.hasSpeed() -> (location.speed * 3.6f).roundToInt()
-            prev != null && location.time > prev.time -> {
-                val meters = prev.distanceTo(location)
-                val seconds = (location.time - prev.time) / 1000.0
-                if (seconds > 0) (meters / seconds * 3.6).roundToInt() else 0
+        val dtSec = if (prev != null) (location.time - prev.time) / 1000.0 else 0.0
+        if (prev != null && dtSec in 0.0..0.35) return // mẫu trùng/quá dày
+
+        val displacement = if (prev != null) prev.distanceTo(location).toDouble() else 0.0
+        val prevAccuracy = if (prev?.hasAccuracy() == true) prev.accuracy else accuracy
+        // Vùng nhiễu: dịch chuyển nhỏ hơn sai số GPS thì coi như chưa di chuyển thật.
+        val noiseRadius = max(7.0, 0.75 * (accuracy + prevAccuracy))
+        val impliedKmh = if (prev != null && dtSec > 0.35) displacement / dtSec * 3.6 else 0.0
+        val reportedKmh = if (location.hasSpeed()) location.speed * 3.6 else impliedKmh
+
+        // Mốc đứng yên: GPS trôi quanh một điểm thì khoảng cách tới mốc
+        // luôn nhỏ; xe lăn bánh chậm thật thì khoảng cách này lớn dần.
+        if (isStationary && stationaryAnchor == null) stationaryAnchor = prev ?: location
+        val anchor = stationaryAnchor
+        val cumulative = anchor?.distanceTo(location)?.toDouble() ?: 0.0
+        val anchorAccuracy = if (anchor?.hasAccuracy() == true) anchor.accuracy else accuracy
+        val sustainedMove = cumulative > max(12.0, 0.8 * (accuracy + anchorAccuracy))
+        // Dịch chuyển nhỏ hơn vùng nhiễu và chưa đi xa khỏi mốc đứng yên
+        // thì là trôi/nhiễu, dù GPS báo tốc độ cao cũng không cho nhảy số.
+        val stationaryCandidate = accuracy > 50f ||
+            reportedKmh < 4.0 ||
+            (isStationary && prev != null && displacement <= noiseRadius && !sustainedMove &&
+                (reportedKmh < 15.0 || impliedKmh < 15.0)) ||
+            (prev == null && reportedKmh < 12.0)
+
+        if (stationaryCandidate) {
+            movingSamples = 0
+            smoothedSpeedKmh *= 0.35
+            if (smoothedSpeedKmh < 5.0) {
+                smoothedSpeedKmh = 0.0
+                isStationary = true
             }
-            else -> 0
-        }.coerceAtLeast(0)
+        } else {
+            // Tốc độ thô: ưu tiên tốc độ GPS khi độ chính xác tốt,
+            // đối chiếu với dịch chuyển thật để loại mẫu nhảy vọt.
+            var rawKmh = if (accuracy <= 30f && location.hasSpeed()) reportedKmh else impliedKmh
+            if (prev != null && dtSec in 0.35..3.0 && displacement > noiseRadius) {
+                // Nếu tốc độ báo cao hơn hẳn dịch chuyển thật thì tin dịch chuyển.
+                rawKmh = min(rawKmh, max(impliedKmh, reportedKmh * 0.6))
+            }
+            // Chặn nhảy tốc độ phi thực tế do một mẫu nhiễu.
+            val maxDelta = 18.0 * max(dtSec, 1.0)
+            rawKmh = rawKmh.coerceIn(
+                max(0.0, smoothedSpeedKmh - maxDelta),
+                smoothedSpeedKmh + maxDelta
+            )
+            movingSamples++
+            // Đang đứng yên mà tốc độ còn thấp: cần 2 mẫu liên tiếp mới hiện,
+            // tránh GPS trôi trong nhà báo vài km/h. Xe chạy nhanh hiện ngay.
+            if (!isStationary || movingSamples >= 2 || rawKmh >= 15.0) {
+                val alpha = if (dtSec > 3.0 || smoothedSpeedKmh == 0.0) 0.75 else 0.45
+                smoothedSpeedKmh += (rawKmh - smoothedSpeedKmh) * alpha
+                if (smoothedSpeedKmh >= 5.0) {
+                    isStationary = false
+                    stationaryAnchor = null
+                }
+            }
+        }
+
+        speedKmh = if (isStationary || smoothedSpeedKmh < 5.0) 0
+            else smoothedSpeedKmh.roundToInt()
+        if (speedKmh == 0) isStationary = true
         lastLocation = location
 
         speedText.text = speedKmh.toString()
@@ -565,9 +688,12 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         )
 
         val now = System.currentTimeMillis()
-        if (now - lastRoadFetchAt > 20_000) {
+        val movedSinceFetch = lastRoadFetchLocation?.distanceTo(location) ?: Float.MAX_VALUE
+        if (now - lastRoadFetchAt > 12_000 || movedSinceFetch > 150f) {
             lastRoadFetchAt = now
-            fetchRoadInfo(location.latitude, location.longitude)
+            lastRoadFetchLocation = location
+            val bearing = if (location.hasBearing() && speedKmh >= 8) location.bearing else null
+            fetchRoadInfo(location.latitude, location.longitude, bearing)
         }
         if (now - lastWeatherFetchAt > 15 * 60_000) {
             lastWeatherFetchAt = now
@@ -582,7 +708,12 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             cameraDist != null && cameraDist <= 800
 
         statusText.text = when {
-            isOverspeed() -> "⚠ QUÁ TỐC ĐỘ! Giới hạn ${effectiveLimit()} km/h"
+            isOverspeed() && roadLimit != null ->
+                "⚠ QUÁ TỐC ĐỘ! Giới hạn biển báo ${roadLimit} km/h"
+            isOverspeed() ->
+                "⚠ Vượt ngưỡng dự phòng ${threshold()} km/h (chưa có dữ liệu biển báo đoạn này)"
+            gpsWeak -> "GPS yếu • tốc độ có thể chưa chính xác"
+            isStationary -> "Đang đứng yên • GPS đã lọc trôi"
             cameraWarn -> "📷 Camera tốc độ phía trước khoảng $cameraDist m"
             cameraDist != null -> "Camera gần nhất khoảng $cameraDist m (dữ liệu OSM)"
             else -> "GPS tốt • Chưa có dữ liệu camera đoạn này"
@@ -596,7 +727,12 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             }
             if (prefs.getBoolean(KEY_VOICE, false) && now - lastVoiceAt > 15_000) {
                 lastVoiceAt = now
-                speak("Quá tốc độ. Giới hạn ${effectiveLimit()} ki lô mét giờ.")
+                speak(
+                    if (roadLimit != null)
+                        "Quá tốc độ. Giới hạn biển báo ${roadLimit} ki lô mét giờ."
+                    else
+                        "Vượt ngưỡng dự phòng ${threshold()} ki lô mét giờ."
+                )
             }
         }
         if (cameraWarn && prefs.getBoolean(KEY_VOICE, false) && now - lastCameraVoiceAt > 60_000) {
@@ -607,13 +743,25 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
 
     // ---------- Dữ liệu miễn phí: Overpass (OSM) & Open-Meteo ----------
 
-    private fun fetchRoadInfo(lat: Double, lon: Double) {
+    private data class RoadCandidate(
+        val score: Double,
+        val distanceM: Double,
+        val limit: Int?,
+        val source: String?
+    )
+
+    private fun fetchRoadInfo(lat: Double, lon: Double, bearing: Float?) {
         Thread {
             try {
+                // Lấy các đoạn đường có thể lái xe quanh xe kèm hình học để chọn
+                // đúng đoạn gần nhất/đúng hướng, không lấy bừa giới hạn của
+                // đường song song gần đó. Chỉ dữ liệu miễn phí OpenStreetMap.
                 val query = """
-                    [out:json][timeout:12];
-                    way(around:60,$lat,$lon)["maxspeed"];
-                    out tags 5;
+                    [out:json][timeout:15];
+                    (
+                      way(around:80,$lat,$lon)["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"];
+                    );
+                    out geom tags 40;
                     node(around:2000,$lat,$lon)["highway"="speed_camera"];
                     out body 20;
                     node(around:2000,$lat,$lon)["enforcement"="maxspeed"];
@@ -623,20 +771,19 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
                     "https://overpass-api.de/api/interpreter",
                     "data=" + URLEncoder.encode(query, "UTF-8")
                 )
-                val limit = Regex(""""maxspeed"\s*:\s*"(\d+)""")
-                    .find(body)?.groupValues?.get(1)?.toIntOrNull()
-                var nearest: Int? = null
-                val nodeRegex = Regex(""""lat"\s*:\s*([0-9.]+)\s*,\s*"lon"\s*:\s*([0-9.]+)""")
-                for (match in nodeRegex.findAll(body)) {
-                    val camLat = match.groupValues[1].toDoubleOrNull() ?: continue
-                    val camLon = match.groupValues[2].toDoubleOrNull() ?: continue
-                    val result = FloatArray(1)
-                    Location.distanceBetween(lat, lon, camLat, camLon, result)
-                    val dist = result[0].roundToInt()
-                    if (nearest == null || dist < nearest) nearest = dist
-                }
+                val candidate = pickNearestRoad(body, lat, lon, bearing)
+                val nearest = nearestCameraDistance(body, lat, lon)
                 runOnUiThread {
-                    roadLimit = limit
+                    // Chỉ nhận giới hạn của đoạn gần nhất khi đủ gần; đoạn gần
+                    // nhất không có dữ liệu thì báo chưa có, không mượn số của
+                    // đường khác và không bịa giới hạn.
+                    if (candidate != null && candidate.distanceM <= 40.0) {
+                        roadLimit = candidate.limit
+                        roadLimitSource = candidate.source
+                    } else {
+                        roadLimit = null
+                        roadLimitSource = null
+                    }
                     cameraDistanceM = nearest
                     refreshLimitLabel()
                     updateWarnings(System.currentTimeMillis())
@@ -647,15 +794,188 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         }.start()
     }
 
+    private fun pickNearestRoad(
+        body: String, lat: Double, lon: Double, bearing: Float?
+    ): RoadCandidate? {
+        var best: RoadCandidate? = null
+        // Tách từng phần tử way trong JSON Overpass.
+        val chunks = body.split("\"type\":\"way\"").drop(1)
+        for (chunk in chunks) {
+            val geometry = Regex(
+                "\"lat\"\\s*:\\s*(-?[0-9.]+)\\s*,\\s*\"lon\"\\s*:\\s*(-?[0-9.]+)"
+            ).findAll(chunk.substringBefore("\"tags\""))
+                .mapNotNull {
+                    val la = it.groupValues[1].toDoubleOrNull()
+                    val lo = it.groupValues[2].toDoubleOrNull()
+                    if (la != null && lo != null) la to lo else null
+                }.toList()
+            if (geometry.size < 2) continue
+
+            var bestDist = Double.MAX_VALUE
+            var segmentBearing: Double? = null
+            for (i in 0 until geometry.size - 1) {
+                val (d, b) = pointToSegment(lat, lon, geometry[i], geometry[i + 1])
+                if (d < bestDist) {
+                    bestDist = d
+                    segmentBearing = b
+                }
+            }
+            if (bestDist > 80.0) continue
+
+            // Phạt điểm nếu hướng đoạn đường lệch hướng xe chạy (đường song song).
+            var score = bestDist
+            if (bearing != null && segmentBearing != null) {
+                val diff = angleDiff180(bearing.toDouble(), segmentBearing)
+                score += diff * 0.35
+            }
+
+            val tags = chunk.substringAfter("\"tags\"", "")
+            fun tag(name: String): String? =
+                Regex("\"" + Regex.escape(name) + "\"\\s*:\\s*\"([^\"]*)\"")
+                    .find(tags)?.groupValues?.get(1)
+
+            // Hướng đi so với chiều vẽ đoạn đường để chọn forward/backward.
+            val aligned = if (bearing != null && segmentBearing != null) {
+                angleDiff(bearing.toDouble(), segmentBearing) <= 90.0
+            } else true
+            val directional = if (aligned) tag("maxspeed:forward") else tag("maxspeed:backward")
+            val conditional = conditionalLimit(
+                if (aligned) tag("maxspeed:forward:conditional") else tag("maxspeed:backward:conditional")
+            ) ?: conditionalLimit(tag("maxspeed:conditional"))
+            val limit = conditional ?: parseMaxspeed(directional) ?: parseMaxspeed(tag("maxspeed"))
+            val source = listOfNotNull(
+                tag("source:maxspeed"), tag("traffic_sign"), tag("maxspeed:type")
+            ).firstOrNull { it.isNotBlank() }
+
+            val candidate = RoadCandidate(score, bestDist, limit, source)
+            if (best == null || candidate.score < best.score) best = candidate
+        }
+        return best
+    }
+
+    /** Đọc maxspeed dạng "50", "50 km/h", "30 mph". Mã vùng như "VN:urban" trả null, không tự suy số. */
+    private fun parseMaxspeed(value: String?): Int? {
+        val v = value?.trim()?.lowercase(Locale.US) ?: return null
+        val number = Regex("^(\\d+(?:\\.\\d+)?)").find(v)?.groupValues?.get(1)?.toDoubleOrNull()
+            ?: return null
+        val kmh = if (v.contains("mph")) number * 1.60934 else number
+        return kmh.roundToInt().takeIf { it in 5..200 }
+    }
+
+    /**
+     * Giới hạn có điều kiện đơn giản dạng "50 @ (Mo-Fr 07:00-09:00)".
+     * Chỉ áp dụng khi đọc chắc chắn ngày/giờ; không chắc thì bỏ qua.
+     */
+    private fun conditionalLimit(value: String?): Int? {
+        val v = value?.trim() ?: return null
+        val match = Regex(
+            "^(\\d+(?:\\.\\d+)?(?:\\s*mph)?)\\s*@\\s*\\(([^)]+)\\)", RegexOption.IGNORE_CASE
+        ).find(v) ?: return null
+        val condition = match.groupValues[2]
+        val time = Regex("(\\d{1,2}):(\\d{2})\\s*-\\s*(\\d{1,2}):(\\d{2})").find(condition)
+            ?: return null
+        val cal = Calendar.getInstance()
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val startMin = time.groupValues[1].toInt() * 60 + time.groupValues[2].toInt()
+        val endMin = time.groupValues[3].toInt() * 60 + time.groupValues[4].toInt()
+        val inTime = if (startMin <= endMin) nowMin in startMin until endMin
+            else nowMin >= startMin || nowMin < endMin
+        if (!inTime) return null
+
+        val days = mapOf(
+            "mo" to Calendar.MONDAY, "tu" to Calendar.TUESDAY, "we" to Calendar.WEDNESDAY,
+            "th" to Calendar.THURSDAY, "fr" to Calendar.FRIDAY, "sa" to Calendar.SATURDAY,
+            "su" to Calendar.SUNDAY
+        )
+        val dayTokens = Regex("(Mo|Tu|We|Th|Fr|Sa|Su)(?:\\s*-\\s*(Mo|Tu|We|Th|Fr|Sa|Su))?",
+            RegexOption.IGNORE_CASE).findAll(condition).toList()
+        if (dayTokens.isNotEmpty()) {
+            val today = cal.get(Calendar.DAY_OF_WEEK)
+            val order = listOf(
+                Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY,
+                Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY
+            )
+            val applies = dayTokens.any { token ->
+                val from = days[token.groupValues[1].lowercase(Locale.US)]
+                val to = days[token.groupValues[2].lowercase(Locale.US)]
+                when {
+                    from == null -> false
+                    to == null -> today == from
+                    else -> {
+                        val fi = order.indexOf(from)
+                        val ti = order.indexOf(to)
+                        val di = order.indexOf(today)
+                        if (fi <= ti) di in fi..ti else di >= fi || di <= ti
+                    }
+                }
+            }
+            if (!applies) return null
+        }
+        return parseMaxspeed(match.groupValues[1])
+    }
+
+    private fun nearestCameraDistance(body: String, lat: Double, lon: Double): Int? {
+        var nearest: Int? = null
+        val chunks = body.split("\"type\":\"node\"").drop(1)
+        for (chunk in chunks) {
+            val tags = chunk.substringAfter("\"tags\"", "")
+            if (!tags.contains("speed_camera") && !tags.contains("\"enforcement\"")) continue
+            val match = Regex(
+                "\"lat\"\\s*:\\s*(-?[0-9.]+)\\s*,\\s*\"lon\"\\s*:\\s*(-?[0-9.]+)"
+            ).find(chunk.substringBefore("\"tags\"")) ?: continue
+            val camLat = match.groupValues[1].toDoubleOrNull() ?: continue
+            val camLon = match.groupValues[2].toDoubleOrNull() ?: continue
+            val result = FloatArray(1)
+            Location.distanceBetween(lat, lon, camLat, camLon, result)
+            val dist = result[0].roundToInt()
+            if (nearest == null || dist < nearest) nearest = dist
+        }
+        return nearest
+    }
+
+    /** Khoảng cách từ điểm tới đoạn thẳng (mét) và hướng của đoạn (độ). */
+    private fun pointToSegment(
+        lat: Double, lon: Double, a: Pair<Double, Double>, b: Pair<Double, Double>
+    ): Pair<Double, Double> {
+        val metersPerDegLat = 111_320.0
+        val metersPerDegLon = 111_320.0 * cos(Math.toRadians(lat))
+        val ax = (a.second - lon) * metersPerDegLon
+        val ay = (a.first - lat) * metersPerDegLat
+        val bx = (b.second - lon) * metersPerDegLon
+        val by = (b.first - lat) * metersPerDegLat
+        val dx = bx - ax
+        val dy = by - ay
+        val lengthSq = dx * dx + dy * dy
+        val t = if (lengthSq == 0.0) 0.0 else
+            (((0 - ax) * dx + (0 - ay) * dy) / lengthSq).coerceIn(0.0, 1.0)
+        val px = ax + t * dx
+        val py = ay + t * dy
+        val dist = sqrt(px * px + py * py)
+        var bearingDeg = Math.toDegrees(atan2(dx, dy))
+        if (bearingDeg < 0) bearingDeg += 360.0
+        return dist to bearingDeg
+    }
+
+    private fun angleDiff(a: Double, b: Double): Double {
+        var d = abs(a - b) % 360.0
+        if (d > 180.0) d = 360.0 - d
+        return d
+    }
+
+    private fun angleDiff180(a: Double, b: Double): Double {
+        val d = angleDiff(a, b)
+        return min(d, 180.0 - d)
+    }
+
     private fun fetchWeather(lat: Double, lon: Double) {
         Thread {
             try {
                 val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
                     "&current=temperature_2m,relative_humidity_2m,weather_code&timezone=auto"
                 val body = httpGet(url)
-                val temp = Regex(""""temperature_2m"\s*:\s*([0-9.]+)""")
+                val temp = Regex(""""temperature_2m"\\s*:\\s*([0-9.]+)""")
                     .find(body)?.groupValues?.get(1)?.toDoubleOrNull()
-                val humidity = Regex(""""relative_humidity_2m"\s*:\s*(\d+)""")
+                val humidity = Regex(""""relative_humidity_2m"\\s*:\\s*(\\d+)""")
                     .find(body)?.groupValues?.get(1)
                 if (temp != null) {
                     runOnUiThread {
@@ -675,7 +995,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 10_000
         conn.readTimeout = 15_000
-        conn.setRequestProperty("User-Agent", "BachHoDrive/1.1 (Android)")
+        conn.setRequestProperty("User-Agent", "BachHoDrive/1.2 (Android)")
         return conn.inputStream.bufferedReader().use { it.readText() }
     }
 
@@ -685,7 +1005,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         conn.doOutput = true
         conn.connectTimeout = 10_000
         conn.readTimeout = 20_000
-        conn.setRequestProperty("User-Agent", "BachHoDrive/1.1 (Android)")
+        conn.setRequestProperty("User-Agent", "BachHoDrive/1.2 (Android)")
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         return conn.inputStream.bufferedReader().use { it.readText() }
@@ -757,11 +1077,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         private val COLOR_MUTED = Color.parseColor("#B9B9C0")
         private val COLOR_TEXT = Color.parseColor("#111111")
 
-        private const val YOUTUBE_URL = "https://www.youtube.com"
-
-        private const val DESKTOP_USER_AGENT =
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
-                "Chrome/126.0.0.0 Safari/537.36"
+        private const val YOUTUBE_URL = "https://m.youtube.com/"
 
         private const val MAP_HTML = """
 <!DOCTYPE html>
