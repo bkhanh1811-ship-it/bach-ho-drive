@@ -44,7 +44,7 @@ import kotlin.math.roundToInt
 /**
  * Bạch Hổ Drive — màn hình chia đôi cho Samsung DeX.
  * Trái: lái xe (GPS, bong bóng tốc độ, cảnh báo quá tốc độ/camera, bản đồ OSM).
- * Phải: giải trí cho ghế phụ.
+ * Phải: YouTube nhúng trong khung cho ghế phụ.
  * Chỉ dùng dịch vụ miễn phí: OpenStreetMap/Leaflet, Overpass, Open-Meteo.
  */
 class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
@@ -294,13 +294,13 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             setBackgroundColor(COLOR_PANEL)
             setPadding(dp(12), dp(8), dp(12), dp(10))
         }
-        panel.addView(label("GIẢI TRÍ • GHẾ PHỤ CỦA JIN", 21f, Color.WHITE, true))
+        panel.addView(label("YOUTUBE • GHẾ PHỤ CỦA JIN", 21f, Color.WHITE, true))
         panel.addView(
-            label("Xem ngay trong khung này, không nhảy sang app ngoài. Tài xế không thao tác khi xe chạy.",
+            label("YouTube mở ngay trong khung này, không nhảy sang app ngoài. Tài xế không thao tác khi xe chạy.",
                 13f, COLOR_MUTED)
         )
 
-        // Thanh điều hướng của trình duyệt nhúng.
+        // Thanh điều hướng của YouTube nhúng.
         val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         entertainmentBackButton = navButton("← Quay lại") {
             if (::entertainmentWebView.isInitialized && entertainmentWebView.canGoBack()) {
@@ -308,45 +308,16 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             }
         }
         navRow.addView(entertainmentBackButton, LinearLayout.LayoutParams(0, dp(44), 1f))
-        navRow.addView(navButton("Trang chủ giải trí") { showEntertainmentHome() },
+        navRow.addView(navButton("Trang chủ YouTube") { openYouTubeHome() },
             LinearLayout.LayoutParams(0, dp(44), 1.35f))
         navRow.addView(navButton("Tải lại") {
             if (::entertainmentWebView.isInitialized) entertainmentWebView.reload()
         }, LinearLayout.LayoutParams(0, dp(44), 1f))
         panel.addView(navRow)
 
-        entertainmentStatus = label("Trang chủ giải trí", 13f, COLOR_MUTED)
+        entertainmentStatus = label("Đang mở YouTube…", 13f, COLOR_MUTED)
         entertainmentStatus.maxLines = 1
         panel.addView(entertainmentStatus)
-
-        // Hàng nút dịch vụ: bấm là tải trang web ngay trong WebView bên dưới.
-        val services = listOf(
-            EntertainmentService("YouTube", "https://www.youtube.com"),
-            EntertainmentService("YT Kids", "https://www.youtubekids.com"),
-            EntertainmentService("YT Music", "https://music.youtube.com"),
-            EntertainmentService("Spotify", "https://open.spotify.com"),
-            EntertainmentService("Netflix", "https://www.netflix.com"),
-            EntertainmentService("TikTok", "https://www.tiktok.com")
-        )
-        val serviceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (service in services) {
-            val btn = Button(this).apply {
-                text = service.name
-                textSize = 14f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(COLOR_RED)
-                }
-                setOnClickListener { openEntertainment(service) }
-            }
-            val params = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
-                setMargins(dp(3), dp(4), dp(3), dp(6))
-            }
-            serviceRow.addView(btn, params)
-        }
-        panel.addView(serviceRow)
 
         // Khung trình duyệt nhúng + lớp video toàn khung phải.
         val webFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -359,7 +330,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         webFrame.addView(fullscreenContainer, FrameLayout.LayoutParams(-1, -1))
         panel.addView(webFrame, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        showEntertainmentHome()
+        openYouTubeHome()
         return panel
     }
 
@@ -375,20 +346,10 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         setOnClickListener { onClick() }
     }
 
-    private data class EntertainmentService(val name: String, val webUrl: String)
-
-    private fun openEntertainment(service: EntertainmentService) {
+    private fun openYouTubeHome() {
         exitFullscreenVideo()
-        entertainmentStatus.text = "Đang mở ${service.name} trong khung giải trí…"
-        entertainmentWebView.loadUrl(service.webUrl)
-    }
-
-    private fun showEntertainmentHome() {
-        exitFullscreenVideo()
-        entertainmentStatus.text = "Trang chủ giải trí"
-        entertainmentWebView.loadDataWithBaseURL(
-            "https://bach-ho-drive.local/", ENTERTAINMENT_HOME_HTML, "text/html", "UTF-8", null
-        )
+        entertainmentStatus.text = "Đang mở YouTube trong khung ghế phụ…"
+        entertainmentWebView.loadUrl(YOUTUBE_URL)
         updateEntertainmentNav()
     }
 
@@ -419,7 +380,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            // UA máy tính giúp các trang phát nhạc/video hiện bản web đầy đủ,
+            // UA máy tính giúp YouTube hiện bản web đầy đủ,
             // đỡ bị đẩy sang app ngoài như bản di động.
             userAgentString = DESKTOP_USER_AGENT
         }
@@ -463,7 +424,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
-                // Chỉ cấp quyền phát nội dung bảo vệ (DRM) cho trang giải trí;
+                // Chỉ cấp quyền phát nội dung bảo vệ (DRM) cho YouTube;
                 // không cấp camera/micro.
                 val allowed = request.resources.filter {
                     it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
@@ -495,13 +456,13 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
                 ) {
                     view.loadUrl(fallback)
                 } else {
-                    toast("Trang muốn mở app ngoài — Bạch Hổ Drive giữ xem trong khung này.")
+                    toast("YouTube muốn mở app ngoài — Bạch Hổ Drive giữ xem trong khung này.")
                 }
                 true
             }
             lower.startsWith("about:") || lower.startsWith("data:") -> false
             else -> {
-                toast("Đã chặn liên kết mở app ngoài, vẫn xem trong khung giải trí.")
+                toast("Đã chặn liên kết mở app ngoài, vẫn xem YouTube trong khung này.")
                 true
             }
         }
@@ -518,7 +479,7 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         callback?.onCustomViewHidden()
     }
 
-    @Deprecated("Dùng nút Back hệ thống cho lịch sử WebView giải trí")
+    @Deprecated("Dùng nút Back hệ thống cho lịch sử WebView YouTube")
     override fun onBackPressed() {
         when {
             fullscreenView != null -> exitFullscreenVideo()
@@ -796,34 +757,11 @@ class MainActivity : Activity(), LocationListener, TextToSpeech.OnInitListener {
         private val COLOR_MUTED = Color.parseColor("#B9B9C0")
         private val COLOR_TEXT = Color.parseColor("#111111")
 
+        private const val YOUTUBE_URL = "https://www.youtube.com"
+
         private const val DESKTOP_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/126.0.0.0 Safari/537.36"
-
-        private const val ENTERTAINMENT_HOME_HTML = """
-<!DOCTYPE html>
-<html lang="vi"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  body{margin:0;background:#16161A;color:#fff;font-family:sans-serif;padding:18px}
-  h1{font-size:26px;margin:4px 0 6px}
-  p{color:#B9B9C0;margin:0 0 18px;font-size:15px}
-  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  a{display:block;background:#D71920;color:#fff;text-decoration:none;text-align:center;
-    font-size:24px;font-weight:bold;padding:34px 8px;border-radius:18px}
-</style></head><body>
-<h1>Giải trí ghế phụ</h1>
-<p>Chọn dịch vụ — trang web mở ngay trong khung này, không nhảy sang app ngoài.</p>
-<div class="grid">
-  <a href="https://www.youtube.com">YouTube</a>
-  <a href="https://www.youtubekids.com">YouTube Kids</a>
-  <a href="https://music.youtube.com">YouTube Music</a>
-  <a href="https://open.spotify.com">Spotify</a>
-  <a href="https://www.netflix.com">Netflix</a>
-  <a href="https://www.tiktok.com">TikTok</a>
-</div>
-</body></html>
-"""
 
         private const val MAP_HTML = """
 <!DOCTYPE html>
