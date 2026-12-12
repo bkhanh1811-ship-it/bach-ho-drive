@@ -16,6 +16,15 @@ Chỉ dùng dịch vụ miễn phí, không quảng cáo, không tài khoản.
   để giữ Bạch Hổ Drive nếu máy hỗ trợ multi-window). Nút Back của máy quay lại
   lịch sử trang trước; video HTML5 phóng toàn khung phải.
 
+## Bản đồ luôn hiện (v1.2.1)
+
+- Bố cục cột trái đã gọn lại: tiêu đề 1 dòng, tốc độ/thời tiết/trạng thái,
+  ngưỡng dự phòng và công tắc thấp hơn; bản đồ OpenStreetMap nằm ngay dưới
+  tốc độ với chiều cao tối thiểu 130dp và nhận toàn bộ phần màn hình còn lại,
+  không bị ép mất trên điện thoại ngang hay Samsung DeX.
+- Bong bóng tốc độ vẫn kéo thả được trên bản đồ. Nếu mạng/thư viện bản đồ lỗi,
+  khung bản đồ hiện thông báo rõ thay vì đen trống; marker vị trí vẫn pan theo GPS.
+
 ## Giới hạn tốc độ và ngưỡng dự phòng (v1.2.0)
 
 - App tìm các đoạn đường lái xe được quanh xe, chọn đoạn **gần nhất và đúng
