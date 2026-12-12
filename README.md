@@ -7,9 +7,12 @@ Chỉ dùng dịch vụ miễn phí, không quảng cáo, không tài khoản.
   OpenStreetMap, cảnh báo quá tốc độ (nhấp nháy đỏ + tiếng bíp + giọng nói tiếng Việt),
   giới hạn tốc độ và camera tốc độ gần nhất lấy từ dữ liệu OpenStreetMap (Overpass)
   khi đoạn đường có dữ liệu, thời tiết từ Open-Meteo.
-- **Bên phải — Giải trí ghế phụ:** nút lớn mở ứng dụng đã cài trên máy
-  (YouTube, YouTube Kids, YouTube Music, Spotify, Netflix, TikTok);
-  máy chưa cài thì mở bản web chính thức.
+- **Bên phải — YouTube ghế phụ (v1.1.0):** mở thẳng YouTube bằng WebView nhúng
+  ngay trong khung phải khi vào app, **không nhảy sang app YouTube ngoài**;
+  liên kết muốn mở app ngoài cũng bị giữ lại trong khung. Chỉ có YouTube,
+  không có dịch vụ giải trí khác. Có nút **← Quay lại**, **Trang chủ YouTube**,
+  **Tải lại**; nút Back của máy quay lại lịch sử trang trước; video HTML5
+  phóng toàn khung phải.
 
 ## Tải và cài đặt
 
@@ -28,6 +31,10 @@ Chỉ dùng dịch vụ miễn phí, không quảng cáo, không tài khoản.
   có giới hạn của đoạn đường, app ưu tiên giới hạn đó và ghi rõ “(OSM)”.
 - Bật/tắt: bong bóng, tiếng bíp, giọng nói, cảnh báo camera.
 - Cảnh báo camera hiện khi camera trong dữ liệu OSM cách xe khoảng 800 m trở xuống.
+- YouTube: xem ngay trong khung phải; cookie được lưu trong app. Google có thể
+  chặn đăng nhập tài khoản trong WebView nhúng với thông báo trình duyệt không
+  an toàn, dù xem video không đăng nhập thường vẫn được. Khi đó trang sẽ tự
+  báo, app không tự chuyển sang app YouTube ngoài.
 
 ## Quyền ứng dụng
 
@@ -45,7 +52,7 @@ thời tiết nêu trên, không có máy chủ riêng, không thu thập tài k
 - Bong bóng tốc độ chỉ nổi **trong** Bạch Hổ Drive, không phủ lên ứng dụng khác.
 - Tốc độ GPS có thể lệch vài km/h so với đồng hồ xe, nhất là khi tín hiệu yếu.
 - App không đọc được pin xe hay cảm biến áp suất lốp.
-- Chỉ thao tác màn hình khi xe đã đỗ an toàn; khu giải trí dành cho ghế phụ.
+- Chỉ thao tác màn hình khi xe đã đỗ an toàn; khung YouTube dành cho ghế phụ.
 
 ## Build từ mã nguồn
 
